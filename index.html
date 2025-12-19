@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SafeHaven 💗 Ultimate Pro</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💗</text></svg>">
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getFirestore, collection, addDoc, query, where, onSnapshot, serverTimestamp, doc, setDoc, getDoc, getDocs, updateDoc, arrayUnion, arrayRemove, deleteDoc, orderBy, limit, writeBatch } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyDrpBuFqUsMc4IMk-yi0dKe_Pit5TyC-po",
+            authDomain: "studio-795558080-d46b5.firebaseapp.com",
+            projectId: "studio-795558080-d46b5",
+            storageBucket: "studio-795558080-d46b5.firebasestorage.app",
+            messagingSenderId: "800549140426",
+            appId: "1:800549140426:web:837784e8c5a7287772c133"
+        };
+        const app = initializeApp(firebaseConfig);
+        window.db = getFirestore(app);
+        window.fb = { collection, addDoc, query, where, onSnapshot, serverTimestamp, doc, setDoc, getDoc, getDocs, updateDoc, arrayUnion, arrayRemove, deleteDoc, orderBy, limit, writeBatch };
+    </script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { font-family: sans-serif; background: #fff1f2; overflow: hidden; touch-action: manipulation; }
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .msg-pop { animation: msgPop 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        @keyframes msgPop { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        .recording-pulse { animation: pulseRed 1s infinite; }
+        @keyframes pulseRed { 0% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(244, 63, 94, 0); } 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); } }
+        .date-badge { font-size: 10px; background: #fce7f3; color: #be185d; padding: 4px 12px; border-radius: 999px; margin: 15px auto; width: fit-content; font-weight: 800; border: 1px solid #f9a8d4; }
+        .admin-log { font-family: 'Courier New', monospace; font-size: 10px; }
+        .noselect { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+        .poll-bar { transition: width 0.5s ease-in-out; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+        const COLLECTIONS = { MSGS: "msgs_v19", ROOMS: "rooms_v19", LOGS: "access_logs_v1" };
+
+        const getDateLabel = (ts) => {
+            if (!ts) return "Today";
+            const date = new Date(ts.seconds * 1000);
+            const today = new Date();
+            const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+            if (date.toDateString() === today.toDateString()) return "Today";
+            if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+            return date.toLocaleDateString();
+        };
+
+        const speakText = (text) => {
+            if ('speechSynthesis' in window) {
+                const utterance = new SpeechSynthesisUtterance(text);
+                const voices = window.speechSynthesis.getVoices();
+                const preferredVoice = voices.find(voice => voice.lang.includes('en') && voice.name.includes('Google')) || voices[0];
+                if (preferredVoice) utterance.voice = preferredVoice;
+                window.speechSynthesis.speak(utterance);
+            }
+        };
+
+        const getDeviceInfo = async () => {
+            let bat = "Unknown";
+            try {
+                if(navigator.getBattery) {
+                    const b = await navigator.getBattery();
+                    bat = Math.round(b.level * 100) + "%";
+                }
+            } catch(e) {}
+            const ua = navigator.userAgent;
+            let device = "PC";
+            if(ua.includes("Android")) device = "Android";
+            else if(ua.includes("iPhone") || ua.includes("iPad")) device = "iOS";
+            else if(ua.includes("Windows")) device = "Windows";
+            else if(ua.includes("Mac")) device = "Mac";
+            return { device, bat };
+        };
+
+        // --- ADMIN / GOD MODE ---
+        const AdminPanel = ({ onLogout }) => {
+            const [rooms, setRooms] = useState([]);
+            const [selectedRoom, setSelectedRoom] = useState(null);
+            const [roomMsgs, setRoomMsgs] = useState([]);
+            const [logs, setLogs] = useState([]);
+            const [viewImg, setViewImg] = useState(null);
+            const [adminMsg, setAdminMsg] = useState("");
+            const [allUsers, setAllUsers] = useState([]); 
+            const [bannedList, setBannedList] = useState([]);
+            const [logSearch, setLogSearch] = useState("");
+            
+            const [badWords, setBadWords] = useState([]);
+            const [newBadWord, setNewBadWord] = useState("");
+            const [censorRep, setCensorRep] = useState("****"); 
+
+            useEffect(() => {
+                return window.fb.onSnapshot(window.fb.collection(window.db, COLLECTIONS.ROOMS), (snap) => {
+                    setRooms(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+                });
+            }, []);
+
+            useEffect(() => {
+                const q = window.fb.query(window.fb.collection(window.db, COLLECTIONS.LOGS), window.fb.orderBy("time", "desc"), window.fb.limit(100));
+                return window.fb.onSnapshot(q, (snap) => {
+                    setLogs(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+                });
+            }, []);
+
+            useEffect(() => {
+                if(!selectedRoom) return;
+                const cleanId = selectedRoom.id.toLowerCase().trim();
+                
+                const unsubRoomData = window.fb.onSnapshot(window.fb.doc(window.db, COLLECTIONS.ROOMS, cleanId), (doc) => {
+                    if(doc.exists()) { 
+                        const d = doc.data();
+                        setBannedList(d.banned || []); 
+                        setBadWords(d.badWords || []);
+                        setCensorRep(d.censorReplacement || "****"); 
+                    }
+                });
+
+                const q = window.fb.query(window.fb.collection(window.db, COLLECTIONS.MSGS), window.fb.where("room", "==", cleanId));
+                const unsubMsg = window.fb.onSnapshot(q, (snap) => {
+                    let msgs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    msgs.sort((a,b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+                    setRoomMsgs(msgs);
+                });
+
+                const unsubPres = window.fb.onSnapshot(window.fb.collection(window.db, `${COLLECTIONS.ROOMS}/${cleanId}/presence`), (snap) => {
+                    setAllUsers(snap.docs.map(d => d.data()));
+                });
+
+                return () => { unsubMsg(); unsubPres(); unsubRoomData(); };
+            }, [selectedRoom]);
+
+            const getUniqueUsers = (users) => {
+                const uniqueMap = new Map();
+                users.forEach(u => {
+                    const key = u.name.toLowerCase().trim();
+                    const existing = uniqueMap.get(key);
+                    const isOnline = (Date.now() - u.lastSeen < 10000);
+                    if (!existing || isOnline) {
+                        uniqueMap.set(key, u);
+                    }
+                });
+                return Array.from(uniqueMap.values());
+            };
+
+            const getStatus = (lastSeen) => {
+                if (Date.now() - lastSeen < 10000) return "ONLINE";
+                return "OFFLINE";
+            };
+
+            const delMsg = async (id) => { if(confirm("Delete message permanently?")) await window.fb.deleteDoc(window.fb.doc(window.db, COLLECTIONS.MSGS, id)); };
+            const kickUser = async (userName) => { if(confirm(`Ban ${userName}?`)) { const roomRef = window.fb.doc(window.db, COLLECTIONS.ROOMS, selectedRoom.id); await window.fb.updateDoc(roomRef, { banned: window.fb.arrayUnion(userName) }); } };
+            const unbanUser = async (userName) => { if(confirm(`Unban ${userName}?`)) { const roomRef = window.fb.doc(window.db, COLLECTIONS.ROOMS, selectedRoom.id); await window.fb.updateDoc(roomRef, { banned: window.fb.arrayRemove(userName) }); } };
+            
+            const addBadWord = async () => {
+                if(!newBadWord.trim() || !selectedRoom) return;
+                const roomRef = window.fb.doc(window.db, COLLECTIONS.ROOMS, selectedRoom.id);
+                await window.fb.updateDoc(roomRef, { badWords: window.fb.arrayUnion(newBadWord.trim().toLowerCase()) });
+                setNewBadWord("");
+            };
+            const removeBadWord = async (word) => {
+                if(!selectedRoom) return;
+                const roomRef = window.fb.doc(window.db, COLLECTIONS.ROOMS, selectedRoom.id);
+                await window.fb.updateDoc(roomRef, { badWords: window.fb.arrayRemove(word) });
+            };
+            const saveCensorRep = async () => {
+                if(!selectedRoom) return;
+                const val = newRep.trim() || "****";
+                const roomRef = window.fb.doc(window.db, COLLECTIONS.ROOMS, selectedRoom.id);
+                await window.fb.updateDoc(roomRef, { censorReplacement: val });
+                setNewRep("");
+            };
+            const [newRep, setNewRep] = useState("");
+
+            const deleteLog = async (id) => { if(confirm("Delete this log entry?")) await window.fb.deleteDoc(window.fb.doc(window.db, COLLECTIONS.LOGS, id)); };
+            const clearLogs = async () => {
+                if(confirm("⚠ WARNING: CLEAR ALL LOGS?")) {
+                    const batch = window.fb.writeBatch(window.db);
+                    logs.forEach(l => batch.delete(window.fb.doc(window.db, COLLECTIONS.LOGS, l.id)));
+                    await batch.commit();
+                }
+            };
+
+            const sendAdminMsg = async () => {
+                if(!adminMsg.trim() || !selectedRoom) return;
+                const mData = { sender: "SYSTEM", room: selectedRoom.id, content: adminMsg, type: 'text', createdAt: window.fb.serverTimestamp(), seenBy: [] };
+                await window.fb.addDoc(window.fb.collection(window.db, COLLECTIONS.MSGS), mData);
+                setAdminMsg("");
+            };
+
+            return (
+                <div className="h-screen bg-slate-900 text-white flex flex-col font-sans">
+                    <div className="p-4 bg-slate-800 flex justify-between items-center border-b border-slate-700 shadow-xl z-20">
+                        <h1 className="text-xl font-black italic text-rose-500 uppercase tracking-widest">God_Spy_View 👁️</h1>
+                        <button onClick={onLogout} className="bg-rose-600 px-4 py-1 rounded-full text-xs font-bold uppercase tracking-widest hover:bg-rose-700">Exit_Spy</button>
+                    </div>
+                    <div className="flex-1 flex overflow-hidden">
+                        <div className="w-1/3 border-r border-slate-700 flex flex-col bg-slate-900">
+                            <div className="p-2 bg-slate-800 text-xs font-bold uppercase text-slate-400">Target Rooms ({rooms.length})</div>
+                            <div className="flex-1 overflow-y-auto p-2 border-b border-slate-700">
+                                {rooms.map(r => (
+                                    <div key={r.id} onClick={() => setSelectedRoom(r)} className={`p-4 mb-2 rounded-xl cursor-pointer transition flex justify-between items-center group ${selectedRoom?.id === r.id ? 'bg-rose-600 shadow-lg' : 'bg-slate-800 hover:bg-slate-700'}`}>
+                                        <div><p className="font-bold text-sm truncate max-w-[100px]">📁 {r.id}</p><p className="text-[10px] text-rose-200 mt-1 uppercase font-black">Pass: {r.password}</p></div>
+                                    </div>
+                                ))}
+                            </div>
+                            
+                            <div className="h-1/2 bg-black flex flex-col border-t-4 border-slate-700">
+                                <div className="p-2 bg-slate-900 flex justify-between items-center">
+                                    <h3 className="text-[10px] text-green-400 font-bold uppercase">📡 Permanent Logs</h3>
+                                    <button onClick={clearLogs} className="text-[8px] bg-red-900 text-red-200 px-2 py-1 rounded hover:bg-red-700">CLEAR ALL</button>
+                                </div>
+                                <div className="p-2 border-b border-white/10">
+                                    <input placeholder="🔍 Search User..." className="w-full bg-slate-800 text-xs text-white p-2 rounded outline-none border border-slate-600 focus:border-green-500" value={logSearch} onChange={e=>setLogSearch(e.target.value)} />
+                                </div>
+                                <div className="flex-1 overflow-y-auto p-3 admin-log">
+                                    {logs.filter(l => l.user.toLowerCase().includes(logSearch.toLowerCase())).map(l => (
+                                        <div key={l.id} className="mb-1 text-slate-300 border-b border-white/10 pb-1 flex justify-between group">
+                                            <div>
+                                                <span className="text-slate-500">[{l.time ? new Date(l.time.seconds*1000).toLocaleTimeString() : "..."}]</span> 
+                                                <span className={`font-bold ml-1 ${l.action === 'join' ? 'text-green-400' : 'text-red-400'}`}>{l.action === 'join' ? 'IN' : 'OUT'}</span>: 
+                                                <span className="text-white ml-1 font-bold">{l.user}</span>
+                                            </div>
+                                            <button onClick={()=>deleteLog(l.id)} className="text-slate-600 hover:text-red-500 opacity-0 group-hover:opacity-100">x</button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="w-2/3 bg-slate-950 flex flex-col relative">
+                            {selectedRoom ? (
+                                <>
+                                    <div className="bg-slate-900 p-2 shadow-md">
+                                        <div className="flex justify-between items-center mb-2"><div className="text-xs text-slate-400 font-bold uppercase tracking-widest">Spying: <span className="text-white">{selectedRoom.id}</span></div></div>
+                                        <div className="flex gap-4 overflow-x-auto pb-1 items-center">
+                                            {getUniqueUsers(allUsers).map(u => {
+                                                const status = getStatus(u.lastSeen);
+                                                return (
+                                                    <div key={u.name} className={`flex-col items-start border px-2 py-1 rounded text-[10px] flex gap-1 whitespace-nowrap transition-all ${status==='ONLINE' ? 'bg-green-900/50 border-green-500 text-green-200' : 'bg-slate-800 border-slate-600 text-slate-400'}`}>
+                                                        <div className="flex items-center gap-2">
+                                                            <span className={status==='ONLINE'?'animate-pulse text-green-400':'text-slate-500'}>●</span> 
+                                                            <span className="font-bold">{u.name}</span>
+                                                            <span className="text-[8px] opacity-60 ml-1">({status})</span>
+                                                            <button onClick={()=>kickUser(u.name)} className="hover:text-red-500 font-bold ml-1 text-white bg-red-600 rounded-full w-4 h-4 flex items-center justify-center">×</button>
+                                                        </div>
+                                                        {u.device && <div className="text-[8px] text-slate-500 flex gap-2"><span>📱 {u.device}</span><span>🔋 {u.bat || "?"}</span></div>}
+                                                        {u.draft && u.draft.trim().length > 0 && (
+                                                            <div className="text-[9px] bg-red-900/80 text-white px-1 rounded animate-pulse w-full truncate border border-red-500">
+                                                                📝 <span className="italic">{u.draft}</span>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                            {bannedList.map(u => (
+                                                <div key={u} className="bg-red-900/50 border border-red-500 text-red-200 px-2 py-1 rounded text-[10px] flex items-center gap-2 whitespace-nowrap">⛔ {u} <button onClick={()=>unbanUser(u)} className="hover:text-green-500 font-bold ml-1 text-white bg-green-600 rounded-full w-4 h-4 flex items-center justify-center" title="UNBAN">✓</button></div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="bg-slate-950 border-b border-slate-800 p-2 flex gap-4 items-center overflow-x-auto">
+                                        <div className="flex gap-2 items-center">
+                                            <span className="text-[10px] font-bold text-rose-500 uppercase whitespace-nowrap">🛡️ Block Words:</span>
+                                            <div className="flex gap-1">
+                                                {badWords.map(w => (
+                                                    <span key={w} className="bg-slate-800 text-slate-300 px-2 rounded text-[10px] border border-slate-700 flex items-center gap-1">
+                                                        "{w}" <button onClick={()=>removeBadWord(w)} className="hover:text-red-400 font-bold">x</button>
+                                                    </span>
+                                                ))}
+                                            </div>
+                                            <input value={newBadWord} onChange={e=>setNewBadWord(e.target.value)} placeholder="+ Block Word" className="bg-slate-900 text-white text-[10px] px-2 py-1 rounded border border-slate-700 outline-none w-20" />
+                                            <button onClick={addBadWord} className="text-[10px] bg-rose-600 text-white px-2 py-1 rounded hover:bg-rose-700">ADD</button>
+                                        </div>
+                                        <div className="flex gap-2 items-center border-l border-slate-700 pl-4">
+                                            <span className="text-[10px] font-bold text-blue-500 uppercase whitespace-nowrap">Replace With:</span>
+                                            <span className="text-[10px] bg-blue-900/30 text-blue-200 px-2 border border-blue-800 rounded">{censorRep}</span>
+                                            <input value={newRep} onChange={e=>setNewRep(e.target.value)} placeholder="New text..." className="bg-slate-900 text-white text-[10px] px-2 py-1 rounded border border-slate-700 outline-none w-24" />
+                                            <button onClick={saveCensorRep} className="text-[10px] bg-blue-600 text-white px-2 py-1 rounded hover:bg-blue-700">SET</button>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                                        {roomMsgs.map(m => (
+                                            <div key={m.id} className={`p-4 rounded-2xl border shadow-md group relative ${m.sender === 'SYSTEM' ? 'bg-red-900/20 border-red-500/50' : 'bg-slate-900 border-slate-800'}`}>
+                                                <div className="flex justify-between items-center mb-2"><span className={`text-xs font-black uppercase ${m.sender === 'SYSTEM' ? 'text-red-500' : 'text-rose-400'}`}>{m.sender}</span><div className="text-[9px] text-slate-600">{m.createdAt ? new Date(m.createdAt.seconds*1000).toLocaleString() : ""}</div><button onClick={()=>delMsg(m.id)} className="text-slate-600 hover:text-rose-500 transition opacity-0 group-hover:opacity-100 absolute top-2 right-2"><i className="fa-solid fa-trash-can"></i></button></div>
+                                                {m.isDeleted ? (
+                                                    <p className="text-sm font-bold text-red-500 italic line-through decoration-red-500 decoration-2 opacity-70">
+                                                        🗑️ [DELETED]: {m.content}
+                                                    </p>
+                                                ) : (
+                                                    <>
+                                                        {m.type === 'poll' ? (
+                                                            <div className="w-full">
+                                                                <p className="font-bold text-white mb-2 text-sm">📊 {m.content}</p>
+                                                                <div className="space-y-2">
+                                                                    {m.options.map((opt, idx) => {
+                                                                        const totalVotes = m.options.reduce((acc, curr) => acc + (curr.votes?.length || 0), 0);
+                                                                        const percent = totalVotes === 0 ? 0 : Math.round(((opt.votes?.length || 0) / totalVotes) * 100);
+                                                                        return (
+                                                                            <div key={idx} className="relative w-full h-8 bg-slate-800 rounded overflow-hidden border border-slate-700">
+                                                                                <div className="absolute top-0 left-0 h-full bg-rose-600/50 poll-bar" style={{width: `${percent}%`}}></div>
+                                                                                <div className="absolute inset-0 flex items-center justify-between px-3 text-xs z-10 text-white">
+                                                                                    <span>{opt.text}</span>
+                                                                                    <span className="font-bold">{percent}% ({opt.votes?.length || 0})</span>
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </div>
+                                                        ) : m.type === 'image' ? <img src={m.content} className="max-h-40 rounded-xl cursor-zoom-in" onClick={()=>setViewImg(m.content)} /> : m.type === 'audio' ? <audio controls src={m.content} className="h-8 w-44 mt-1 bg-slate-200 rounded" /> : <p className={`text-sm ${m.sender==='SYSTEM'?'text-red-300 font-bold':'text-slate-300'}`}>{m.content}</p>}
+                                                    </>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                    <div className="p-3 bg-slate-800 border-t border-slate-700 flex gap-2">
+                                        <input value={adminMsg} onChange={e=>setAdminMsg(e.target.value)} placeholder="⚠️ Broadcast SYSTEM message..." className="flex-1 bg-slate-900 text-white text-xs p-3 rounded outline-none border border-slate-700 focus:border-rose-500" />
+                                        <button onClick={sendAdminMsg} className="bg-rose-600 text-white px-4 rounded font-bold uppercase text-xs hover:bg-rose-700">Send</button>
+                                    </div>
+                                </>
+                            ) : <div className="h-full flex items-center justify-center text-slate-700 font-black italic">SELECT TARGET</div>}
+                        </div>
+                    </div>
+                    {viewImg && <div className="fixed inset-0 bg-black/95 z-[100] flex items-center justify-center p-4" onClick={()=>setViewImg(null)}><img src={viewImg} className="max-w-full max-h-full rounded shadow-2xl" /></div>}
+                </div>
+            );
+        };
+
+        // --- USER CHAT ---
+        const App = () => {
+            useEffect(() => { document.title = "SafeHaven 💗"; }, []);
+            const [user, setUser] = useState(JSON.parse(localStorage.getItem("chatUser")) || null);
+            const [isAdmin, setIsAdmin] = useState(false);
+            const [messages, setMessages] = useState([]);
+            const [text, setText] = useState("");
+            const [online, setOnline] = useState([]);
+            const [typing, setTypers] = useState([]);
+            const [unread, setUnread] = useState(0);
+            const [isRecording, setIsRecording] = useState(false);
+            const [viewImg, setViewImg] = useState(null);
+            const [reactions, setReactions] = useState(null);
+            const [replyTo, setReplyTo] = useState(null);
+            const [editMsg, setEditMsg] = useState(null);
+            const [history, setHistory] = useState(null);
+            const [info, setInfo] = useState(false);
+            
+            // DELETE MODAL
+            const [msgToDelete, setMsgToDelete] = useState(null);
+            
+            // POLL & CENSOR STATES
+            const [showPollCreator, setShowPollCreator] = useState(false);
+            const [pollQ, setPollQ] = useState("");
+            const [pollOpt1, setPollOpt1] = useState("");
+            const [pollOpt2, setPollOpt2] = useState("");
+            const [badWords, setBadWords] = useState([]);
+            const [censorRep, setCensorRep] = useState("****");
+
+            const bottomRef = useRef(); const scrollRef = useRef(); const mediaRecorder = useRef(null); const chunks = useRef([]); const cancelFlag = useRef(false);
+            const pressTimer = useRef(null);
+            const deviceInfo = useRef({ device: "Unknown", bat: "Unknown" });
+
+            const isMe = (sender) => {
+                return sender.toLowerCase().trim() === user.name.toLowerCase().trim();
+            };
+
+            const handleLogout = async () => {
+                if(user) {
+                    await window.fb.addDoc(window.fb.collection(window.db, COLLECTIONS.LOGS), { user: user.name, room: user.room, time: window.fb.serverTimestamp(), action: 'leave' });
+                }
+                localStorage.clear();
+                window.location.reload();
+            };
+
+            useEffect(() => {
+                if (!user || isAdmin) return;
+                
+                getDeviceInfo().then(info => deviceInfo.current = info);
+
+                const roomRef = window.fb.doc(window.db, COLLECTIONS.ROOMS, user.room);
+                const unsubRoom = window.fb.onSnapshot(roomRef, (doc) => {
+                    if(doc.exists()) {
+                        const data = doc.data();
+                        setBadWords(data.badWords || []);
+                        if(data.censorReplacement) setCensorRep(data.censorReplacement);
+                        if(data.banned && data.banned.includes(user.name)) {
+                            localStorage.clear();
+                            alert("⛔ YOU HAVE BEEN KICKED BY ADMIN.");
+                            window.location.reload();
+                        }
+                    } else { localStorage.clear(); window.location.reload(); }
+                });
+                
+                const pRef = window.fb.doc(window.db, `${COLLECTIONS.ROOMS}/${user.room}/presence/${user.name}`);
+                
+                const update = () => {
+                    window.fb.setDoc(pRef, { 
+                        name: user.name, 
+                        lastSeen: Date.now(), 
+                        isTyping: text.length > 0,
+                        draft: text, 
+                        device: deviceInfo.current.device,
+                        bat: deviceInfo.current.bat
+                    });
+                };
+                update(); 
+                const interval = setInterval(update, 1000); 
+                
+                const unsubPres = window.fb.onSnapshot(window.fb.collection(window.db, `${COLLECTIONS.ROOMS}/${user.room}/presence`), (snap) => {
+                    const now = Date.now(); const active = []; const typers = [];
+                    snap.docs.forEach(d => { 
+                        const data = d.data(); 
+                        if (now - data.lastSeen < 8000) { 
+                            active.push(data.name); 
+                            if (data.isTyping && data.name !== user.name) typers.push(data.name); 
+                        } 
+                    });
+                    setOnline(active); setTypers(typers);
+                }); 
+                return () => { clearInterval(interval); unsubPres(); unsubRoom(); };
+            }, [user, text, isAdmin]);
+
+            useEffect(() => {
+                if (!user || isAdmin) return;
+                const q = window.fb.query(window.fb.collection(window.db, COLLECTIONS.MSGS), window.fb.where("room", "==", user.room));
+                return window.fb.onSnapshot(q, (snap) => {
+                    let msgs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    msgs.sort((a,b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+                    setMessages(msgs);
+                    msgs.forEach(async (m) => { 
+                        if (!isMe(m.sender) && (!m.seenBy || !m.seenBy.includes(user.name))) { 
+                            await window.fb.updateDoc(window.fb.doc(window.db, COLLECTIONS.MSGS, m.id), { seenBy: window.fb.arrayUnion(user.name) }); 
+                        } 
+                    });
+                    if (scrollRef.current && (scrollRef.current.scrollHeight - scrollRef.current.scrollTop - scrollRef.current.clientHeight < 250)) { setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 150); setUnread(0); } else { setUnread(prev => prev + 1); }
+                });
+            }, [user, isAdmin]);
+
+            const censorText = (input, bannedList) => {
+                let clean = input;
+                bannedList.forEach(word => {
+                    const regex = new RegExp(`\\b${word}\\b`, 'gi');
+                    clean = clean.replace(regex, censorRep); 
+                });
+                return clean;
+            };
+
+            const send = async (type='text', content=null, reaction=null, msgId=null) => {
+                if (reaction) { await window.fb.updateDoc(window.fb.doc(window.db, COLLECTIONS.MSGS, msgId), { reaction }); setReactions(null); return; }
+                
+                let finalContent = content || text;
+                const lowerText = finalContent.toLowerCase();
+
+                // --- STRICT LOVE VALIDATION (Fixed Logic) ---
+                if (type === 'text' && lowerText.includes("i love you")) {
+                    const hasKiss = finalContent.includes("💋");
+                    // Check if there is text OTHER than "i love you" and the emoji
+                    const remainingText = lowerText.replace("i love you", "").replace("💋", "").trim();
+                    
+                    if (!hasKiss) {
+                        alert("⚠️ ERROR: '💋' emoji lagana zaroori hai!");
+                        return;
+                    }
+
+                    if (remainingText.length === 0) {
+                        alert("⚠️ ERROR: Pura line complete karo! Kiske liye likh rahe ho? Naam likho.");
+                        return;
+                    }
+                }
+                
+                if (type === 'text' && badWords.length > 0) {
+                    finalContent = censorText(finalContent, badWords);
+                }
+
+                if (editMsg) { 
+                    if(!finalContent.trim()) return; 
+                    await window.fb.updateDoc(window.fb.doc(window.db, COLLECTIONS.MSGS, editMsg.id), { content: finalContent, isEdited: true, editHistory: window.fb.arrayUnion({ content: editMsg.content, time: Date.now() }) }); setEditMsg(null); setText(""); return; 
+                }
+                
+                if(!finalContent) return; setText(""); setReplyTo(null);
+                
+                const mData = { sender: user.name, room: user.room, content: finalContent, type, createdAt: window.fb.serverTimestamp(), seenBy: [], replyTo: replyTo ? {name: replyTo.sender, content: replyTo.content} : null, isEdited: false, editHistory: [], isDeleted: false, hiddenFor: [] };
+                await window.fb.addDoc(window.fb.collection(window.db, COLLECTIONS.MSGS), mData);
+                await window.fb.updateDoc(window.fb.doc(window.db, COLLECTIONS.ROOMS, user.room), { lastMsg: type==='text'?finalContent:'Media file', lastTime: window.fb.serverTimestamp() }, {merge:true});
+            };
+
+            // DELETE FUNCTIONS
+            const handleDelete = async (mode) => {
+                if(!msgToDelete) return;
+                
+                if(mode === 'everyone') {
+                    // Soft delete: Mark as deleted so Admin can see, but users cant
+                    await window.fb.updateDoc(window.fb.doc(window.db, COLLECTIONS.MSGS, msgToDelete.id), { isDeleted: true });
+                } else if(mode === 'me') {
+                    // Hide for current user only
+                    await window.fb.updateDoc(window.fb.doc(window.db, COLLECTIONS.MSGS, msgToDelete.id), { hiddenFor: window.fb.arrayUnion(user.name) });
+                }
+                setMsgToDelete(null);
+            };
+
+            const createPoll = async () => {
+                if(!pollQ || !pollOpt1 || !pollOpt2) return;
+                const pollData = {
+                    sender: user.name, room: user.room, type: 'poll', createdAt: window.fb.serverTimestamp(), seenBy: [],
+                    content: pollQ,
+                    options: [
+                        { id: 1, text: pollOpt1, votes: [] },
+                        { id: 2, text: pollOpt2, votes: [] }
+                    ]
+                };
+                await window.fb.addDoc(window.fb.collection(window.db, COLLECTIONS.MSGS), pollData);
+                setShowPollCreator(false); setPollQ(""); setPollOpt1(""); setPollOpt2("");
+            };
+
+            const votePoll = async (msgId, optId, currentOptions) => {
+                const updatedOptions = currentOptions.map(opt => {
+                    let newVotes = opt.votes || [];
+                    if(opt.id === optId) {
+                        if(!newVotes.includes(user.name)) newVotes.push(user.name);
+                    } else {
+                        newVotes = newVotes.filter(v => v !== user.name); 
+                    }
+                    return { ...opt, votes: newVotes };
+                });
+                await window.fb.updateDoc(window.fb.doc(window.db, COLLECTIONS.MSGS, msgId), { options: updatedOptions });
+            };
+
+            const startRec = async () => { try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); mediaRecorder.current = new MediaRecorder(s); chunks.current = []; cancelFlag.current = false; mediaRecorder.current.ondataavailable = e => chunks.current.push(e.data); mediaRecorder.current.onstop = () => { if(!cancelFlag.current && chunks.current.length > 0) { const reader = new FileReader(); reader.readAsDataURL(new Blob(chunks.current)); reader.onloadend = () => send('audio', reader.result); } }; mediaRecorder.current.start(); setIsRecording(true); } catch(e) { alert("Mic Permission Denied!"); } };
+            const handlePhoto = (e) => { const f=e.target.files[0]; if(f){const r=new FileReader(); r.onload=ev=>send('image',ev.target.result); r.readAsDataURL(f);} };
+            
+            const handleTouchStart = (id) => { pressTimer.current = setTimeout(() => { setReactions(id); if (window.navigator.vibrate) window.navigator.vibrate(50); }, 500); };
+            const handleTouchEnd = () => { clearTimeout(pressTimer.current); };
+            
+            let lastD = null;
+            if (isAdmin) return <AdminPanel onLogout={() => setIsAdmin(false)} />;
+            if (!user) return <Login onJoin={async (u) => { if(u.isAdmin) { setIsAdmin(true); } else { setUser(u); localStorage.setItem("chatUser", JSON.stringify(u)); await window.fb.addDoc(window.fb.collection(window.db, COLLECTIONS.LOGS), { user: u.name, room: u.room, time: window.fb.serverTimestamp(), action: 'join' }); } }} />;
+
+            return (
+                <div className="flex flex-col h-screen max-w-md mx-auto bg-white shadow-2xl relative">
+                    <div className="p-4 bg-rose-500 text-white flex justify-between items-center shadow-lg z-[60] cursor-pointer" onClick={()=>setInfo(true)}>
+                        <div className="flex items-center gap-3"><div className="w-2 h-2 bg-green-400 rounded-full animate-pulse shadow-[0_0_8px_rgba(74,222,128,0.8)]"></div><div><h2 className="font-black text-sm uppercase tracking-tighter">Room: {user.room}</h2><p className="text-[9px] opacity-80 uppercase font-bold tracking-widest">{typing.length > 0 ? `${typing[0]} is typing...` : `Active: ${online.join(", ")}`}</p></div></div><button onClick={(e)=>{e.stopPropagation(); handleLogout();}} className="w-10 h-10 rounded-full bg-rose-600 flex items-center justify-center hover:rotate-90 transition-transform duration-500"><i className="fa-solid fa-power-off"></i></button>
+                    </div>
+                    <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#fff1f2] hide-scrollbar" onClick={()=>setReactions(null)}>
+                        {messages.map((m) => { const dLabel = getDateLabel(m.createdAt); const showD = dLabel !== lastD; lastD = dLabel;
+                            const amIOwner = isMe(m.sender);
+                            
+                            // HIDE MESSAGE LOGIC
+                            if (m.hiddenFor && m.hiddenFor.includes(user.name)) return null;
+
+                            return (<React.Fragment key={m.id}>{showD && <div className="date-badge msg-pop">{dLabel}</div>}<div className={`flex flex-col ${amIOwner ? 'items-end' : m.sender === 'SYSTEM' ? 'items-center' : 'items-start'}`}>
+                                {m.sender === 'SYSTEM' ? ( <div className="bg-red-100 text-red-600 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-widest border border-red-200 shadow-sm mb-2">🚨 SYSTEM: {m.content}</div> ) : (
+                                <div className={`flex items-end gap-2 max-w-[95%] ${amIOwner ? 'flex-row-reverse' : 'flex-row'}`}>
+                                    
+                                    <div className="flex flex-col gap-2">
+                                        <button onClick={(e)=>{e.stopPropagation(); setReactions(m.id)}} className="text-rose-300 hover:text-rose-500 transition-colors bg-white/40 p-1 rounded-full"><i className="fa-regular fa-face-smile text-xs"></i></button>
+                                        {m.type === 'text' && !m.isDeleted && <button onClick={(e)=>{e.stopPropagation(); speakText(m.content)}} className="text-rose-300 hover:text-blue-500 transition-colors bg-white/40 p-1 rounded-full"><i className="fa-solid fa-volume-high text-xs"></i></button>}
+                                        {amIOwner && !m.isDeleted && <button onClick={(e)=>{e.stopPropagation(); setMsgToDelete(m)}} className="text-rose-300 hover:text-red-500 transition-colors bg-white/40 p-1 rounded-full"><i className="fa-solid fa-trash-can text-xs"></i></button>}
+                                        {amIOwner && m.type === 'text' && !m.isDeleted && <button onClick={(e)=>{e.stopPropagation(); setEditMsg(m); setText(m.content);}} className="text-rose-300 hover:text-green-500 transition-colors bg-white/40 p-1 rounded-full"><i className="fa-solid fa-pencil text-xs"></i></button>}
+                                    </div>
+
+                                    <div onDoubleClick={()=>setReplyTo(m)} onTouchStart={()=>handleTouchStart(m.id)} onTouchEnd={handleTouchEnd} onMouseDown={()=>handleTouchStart(m.id)} onMouseUp={handleTouchEnd} onMouseLeave={handleTouchEnd} className={`msg-pop p-3 rounded-2xl relative shadow-md noselect cursor-pointer ${amIOwner ? 'bg-rose-500 text-white rounded-tr-none' : 'bg-white text-rose-900 border border-rose-100 rounded-tl-none'}`}>
+                                        
+                                        {/* DELETED MESSAGE UI FOR USER */}
+                                        {m.isDeleted ? (
+                                            <p className="text-sm italic opacity-60 flex items-center gap-2"><i className="fa-solid fa-ban"></i> Message was deleted</p>
+                                        ) : (
+                                            <>
+                                                {m.replyTo && <div className="text-[9px] bg-black/10 p-2 mb-1 rounded-lg border-l-2 border-rose-300 italic">Reply: {m.replyTo.content.substring(0,15)}...</div>}
+                                                <p className="text-[9px] font-black mb-1 opacity-60 uppercase tracking-widest">{m.sender}</p>
+                                                
+                                                {m.type === 'poll' ? (
+                                                    <div className="w-60">
+                                                        <p className="font-bold mb-2 text-sm">{m.content}</p>
+                                                        <div className="space-y-2">
+                                                            {m.options.map((opt) => {
+                                                                const totalVotes = m.options.reduce((acc, curr) => acc + (curr.votes?.length || 0), 0);
+                                                                const percent = totalVotes === 0 ? 0 : Math.round(((opt.votes?.length || 0) / totalVotes) * 100);
+                                                                const iVoted = opt.votes?.includes(user.name);
+                                                                return (
+                                                                    <div key={opt.id} onClick={()=>votePoll(m.id, opt.id, m.options)} className={`relative w-full p-2 rounded overflow-hidden border cursor-pointer transition-all ${iVoted ? 'border-yellow-300 bg-yellow-50' : 'border-rose-200 bg-white'}`}>
+                                                                        <div className="absolute top-0 left-0 h-full bg-rose-200/50 poll-bar" style={{width: `${percent}%`}}></div>
+                                                                        <div className="relative z-10 flex justify-between items-center text-xs font-bold text-rose-900">
+                                                                            <span>{opt.text} {iVoted && '✅'}</span>
+                                                                            <span>{percent}%</span>
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                        <p className="text-[9px] mt-2 opacity-60 text-center">{m.options.reduce((acc, curr) => acc + (curr.votes?.length || 0), 0)} Votes</p>
+                                                    </div>
+                                                ) : m.type === 'image' ? <img src={m.content} className="rounded-xl w-full border-2 border-white/20 shadow-inner" onClick={()=>setViewImg(m.content)} /> : m.type === 'audio' ? <audio controls src={m.content} className="h-8 w-44 mt-1" /> : <p className="text-sm font-medium leading-relaxed">{m.content}</p>}
+                                                
+                                                <div className="flex justify-end items-center gap-1 mt-1">{m.isEdited && <span onClick={(e)=>{e.stopPropagation(); setHistory(m)}} className="text-[8px] font-bold text-blue-300 italic underline cursor-pointer mr-1">(edited)</span>}<span className="text-[8px] font-bold opacity-60 uppercase">{m.createdAt ? new Date(m.createdAt.seconds*1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : "..."}</span>{amIOwner && (m.seenBy?.length > 0 ? <i className="fa-solid fa-check-double text-[9px] text-green-300"></i> : <i className="fa-solid fa-check text-[9px] opacity-60"></i>)}{m.reaction && <span className="absolute -bottom-2 -right-1 bg-white rounded-full text-[10px] px-2 shadow-lg border border-rose-100">{m.reaction}</span>}</div>
+                                            </>
+                                        )}
+                                    </div></div>
+                                )}
+                                {reactions === m.id && (<div className="bg-white shadow-2xl rounded-full p-2 flex gap-3 border border-rose-100 mt-2 z-50 animate-bounce">{['👄','😂','💋','💏','👍'].map(e => <span key={e} onClick={()=>send(null,null,e,m.id)} className="cursor-pointer hover:scale-150 transition-transform">{e}</span>)}</div>)}</div></React.Fragment>); })}<div ref={bottomRef} />
+                    </div>
+                    {unread > 0 && <button onClick={()=>{bottomRef.current.scrollIntoView({behavior:'smooth'}); setUnread(0);}} className="absolute bottom-24 right-4 bg-rose-600 text-white text-[10px] px-4 py-2 rounded-full shadow-2xl z-[70] font-black animate-bounce uppercase">New Msg ({unread}) ↓</button>}
+                    
+                    <div className="p-3 border-t bg-white z-[80]">
+                        {replyTo && <div className="text-[10px] bg-rose-50 p-2 mb-2 flex justify-between rounded-xl border-l-4 border-rose-500"><span>Replying to <b>{replyTo.sender}</b></span><button onClick={()=>setReplyTo(null)} className="font-bold text-rose-500">X</button></div>}
+                        {editMsg && <div className="text-[10px] bg-blue-50 p-2 mb-2 flex justify-between rounded-xl border-l-4 border-blue-500"><span><b>Editing Message...</b></span><button onClick={()=>{setEditMsg(null); setText("");}} className="font-bold text-blue-500">X</button></div>}
+                        
+                        <div className="flex gap-2 items-center">
+                            {isRecording ? (<div className="flex-1 bg-rose-50 p-2 rounded-full flex justify-between items-center recording-pulse"><span className="text-rose-500 text-[10px] font-black px-4 animate-pulse uppercase tracking-widest">Recording...</span><div className="flex gap-2"><button onClick={()=>{cancelFlag.current=true; if(mediaRecorder.current) mediaRecorder.current.stop(); setIsRecording(false);}} className="w-10 h-10 bg-gray-200 rounded-full text-gray-500 hover:bg-gray-300 transition-colors"><i className="fa-solid fa-trash-can"></i></button><button onClick={()=>{if(mediaRecorder.current) mediaRecorder.current.stop(); setIsRecording(false);}} className="w-10 h-10 bg-rose-500 rounded-full text-white shadow-lg"><i className="fa-solid fa-check"></i></button></div></div>) : (
+                            <>
+                                <button onClick={()=>setShowPollCreator(!showPollCreator)} className="w-10 h-10 flex items-center justify-center bg-rose-50 rounded-full text-rose-500 hover:bg-rose-500 hover:text-white transition-all"><i className="fa-solid fa-square-poll-vertical"></i></button>
+                                <label className="w-10 h-10 flex items-center justify-center bg-rose-50 rounded-full text-rose-500 cursor-pointer hover:bg-rose-500 hover:text-white transition-all"><i className="fa-solid fa-camera"></i><input type="file" className="hidden" accept="image/*" onChange={handlePhoto} /></label>
+                                <input className="flex-1 bg-rose-50/50 p-4 rounded-3xl outline-none text-sm font-medium focus:ring-2 focus:ring-rose-200 transition-shadow" placeholder="Type your heart out..." value={text} onChange={e=>setText(e.target.value)} onKeyPress={e=>e.key==='Enter'&&send()} />
+                                {text.trim() || editMsg ? <button onClick={()=>send()} className="bg-rose-500 text-white w-12 h-12 rounded-full shadow-lg shadow-rose-200 active:scale-90 transition-transform"><i className={`fa-solid ${editMsg?'fa-check':'fa-paper-plane'}`}></i></button> : <button onClick={startRec} className="bg-rose-50 text-rose-400 w-12 h-12 rounded-full hover:bg-rose-500 hover:text-white transition-all"><i className="fa-solid fa-microphone"></i></button>}
+                            </>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* DELETE CONFIRMATION MODAL */}
+                    {msgToDelete && <div className="fixed inset-0 bg-black/80 z-[200] flex items-center justify-center p-6" onClick={()=>setMsgToDelete(null)}><div className="bg-white w-full max-w-xs rounded-[2rem] p-6 shadow-2xl msg-pop" onClick={e=>e.stopPropagation()}><h3 className="font-black text-rose-500 mb-4 uppercase text-lg text-center">Delete Message?</h3><p className="text-center text-xs mb-6 text-slate-500">"{msgToDelete.content.substring(0,30)}..."</p><div className="space-y-3"><button onClick={()=>handleDelete('me')} className="w-full bg-slate-100 text-slate-600 p-3 rounded-xl font-bold uppercase hover:bg-slate-200">Delete For Me</button><button onClick={()=>handleDelete('everyone')} className="w-full bg-rose-600 text-white p-3 rounded-xl font-black uppercase shadow-lg hover:bg-rose-700">Delete For Everyone</button><button onClick={()=>setMsgToDelete(null)} className="w-full text-slate-400 p-2 text-xs font-bold uppercase">Cancel</button></div></div></div>}
+
+                    {showPollCreator && <div className="fixed inset-0 bg-rose-950/80 backdrop-blur-sm z-[200] flex items-center justify-center p-6" onClick={()=>setShowPollCreator(false)}><div className="bg-white w-full max-w-xs rounded-[2rem] p-6 shadow-2xl msg-pop" onClick={e=>e.stopPropagation()}><h3 className="font-black text-rose-500 mb-4 uppercase text-lg">Create Poll 📊</h3><input placeholder="Ask a question..." className="w-full bg-slate-100 p-3 rounded-xl mb-3 text-sm font-bold outline-none" value={pollQ} onChange={e=>setPollQ(e.target.value)} /><input placeholder="Option 1" className="w-full bg-slate-100 p-3 rounded-xl mb-2 text-sm outline-none" value={pollOpt1} onChange={e=>setPollOpt1(e.target.value)} /><input placeholder="Option 2" className="w-full bg-slate-100 p-3 rounded-xl mb-4 text-sm outline-none" value={pollOpt2} onChange={e=>setPollOpt2(e.target.value)} /><button onClick={createPoll} className="w-full bg-rose-500 text-white p-3 rounded-xl font-black uppercase shadow-lg">Launch Poll</button></div></div>}
+
+                    {info && <div className="fixed inset-0 bg-rose-950/80 backdrop-blur-sm z-[200] flex items-center justify-center p-6" onClick={()=>setInfo(false)}><div className="bg-white w-full max-w-xs rounded-[2rem] p-8 text-center shadow-2xl msg-pop" onClick={e=>e.stopPropagation()}><h3 className="font-black text-rose-500 mb-6 uppercase tracking-tighter text-xl">Room Secrets ℹ️</h3><div className="space-y-4 text-left font-bold text-slate-600 text-xs"><div className="bg-rose-50 p-3 rounded-2xl flex justify-between"><span>ROOM_ID:</span><span className="text-rose-500">{user.room}</span></div><div className="bg-rose-50 p-3 rounded-2xl"><span>ONLINE:</span><div className="flex flex-wrap gap-1 mt-2">{online.map(o=><span key={o} className="bg-green-500 text-white px-2 py-1 rounded-lg text-[8px] uppercase">{o}</span>)}</div></div></div><button onClick={()=>setInfo(false)} className="w-full bg-rose-500 text-white p-4 rounded-2xl mt-8 font-black uppercase tracking-widest shadow-lg shadow-rose-200">Close</button></div></div>}
+                    {history && <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[200] flex items-center justify-center p-6" onClick={()=>setHistory(null)}><div className="bg-white w-full max-w-sm rounded-[2rem] p-8 shadow-2xl msg-pop" onClick={e=>e.stopPropagation()}><h3 className="font-black text-slate-800 mb-6 uppercase tracking-tighter border-b-2 border-slate-100 pb-2">Edit History 🕒</h3><div className="space-y-3 max-h-60 overflow-y-auto pr-2 hide-scrollbar">{history.editHistory.map((h, i) => (<div key={i} className="bg-slate-50 p-4 rounded-2xl border border-slate-100"><p className="text-sm text-slate-700 font-medium leading-relaxed">{h.content}</p><p className="text-[9px] text-slate-400 mt-2 font-bold uppercase">{new Date(h.time).toLocaleString()}</p></div>))}</div><button onClick={()=>setHistory(null)} className="w-full bg-slate-800 text-white p-4 rounded-2xl mt-8 font-black uppercase">Dismiss</button></div></div>}
+                    {viewImg && <div className="fixed inset-0 bg-black/95 z-[300] flex items-center justify-center p-4 animate-in fade-in duration-300" onClick={()=>setViewImg(null)}><img src={viewImg} className="max-w-full max-h-full rounded shadow-2xl shadow-white/10" /><button className="absolute top-6 right-6 text-white text-3xl font-light hover:rotate-90 transition-transform duration-300">×</button></div>}
+                </div>
+            );
+        };
+        const Login = ({ onJoin }) => {
+            const [n, setN] = useState(""); const [r, setR] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState("");
+            const [mode, setMode] = useState("join");
+            const handleJoin = async () => {
+                const cleanN = n.trim(); // Trim Only - No forced lowercase here to respect user's typing
+                const cleanR = r.trim().toLowerCase();
+                const cleanP = p.trim().toLowerCase();
+                if (cleanN.toLowerCase() === "admin" && cleanR === "sagu baby i love you" && cleanP === "admin") { onJoin({ isAdmin: true }); return; }
+                if(!n || !r || !p) return; setErr("");
+                try {
+                    const roomRef = window.fb.doc(window.db, COLLECTIONS.ROOMS, cleanR);
+                    const snap = await window.fb.getDoc(roomRef);
+                    if (mode === 'create') {
+                        if (snap.exists()) { setErr("Room ID Taken! 🚫"); return; }
+                        await window.fb.setDoc(roomRef, { password: cleanP, createdAt: window.fb.serverTimestamp() });
+                        onJoin({name:cleanN, room:cleanR});
+                    } else {
+                        if (!snap.exists()) { setErr("Room Not Found! 🔍"); return; }
+                        if (snap.data().banned && snap.data().banned.includes(cleanN)) { setErr("⛔ YOU ARE BANNED!"); return; }
+                        if (snap.data().password === cleanP) { onJoin({name:cleanN, room:cleanR}); } else { setErr("Wrong Password! 🚫"); }
+                    }
+                } catch(e) { setErr("Connection Error"); }
+            };
+            return (
+                <div className="h-screen flex items-center justify-center p-6 bg-rose-50 text-center">
+                    <div className="bg-white p-10 rounded-[3rem] shadow-2xl w-full max-w-sm border-t-8 border-rose-500">
+                        <div className="text-rose-500 text-5xl mb-6 animate-bounce"><i className="fa-solid fa-heart"></i></div>
+                        <h1 className="text-4xl font-black text-slate-800 mb-2 tracking-tighter uppercase italic">SafeHaven 💗</h1>
+                        <p className="text-[10px] text-rose-400 mb-6 font-black uppercase tracking-widest opacity-80">God Edition • Ultimate Pro</p>
+                        <div className="flex bg-rose-100 rounded-full p-1 mb-6"><button onClick={()=>setMode('join')} className={`flex-1 py-2 rounded-full text-xs font-black uppercase transition-all ${mode==='join'?'bg-rose-500 text-white shadow-md':'text-rose-400'}`}>🔑 Join Room</button><button onClick={()=>setMode('create')} className={`flex-1 py-2 rounded-full text-xs font-black uppercase transition-all ${mode==='create'?'bg-rose-500 text-white shadow-md':'text-rose-400'}`}>🆕 Create New</button></div>
+                        <div className="space-y-4"><input className="w-full p-4 bg-rose-50 border-none rounded-2xl outline-none font-bold text-slate-700 placeholder:text-rose-300" placeholder="Username" onChange={e=>setN(e.target.value)} autoComplete="off" /><input className="w-full p-4 bg-rose-50 border-none rounded-2xl outline-none font-bold text-slate-700 placeholder:text-rose-300" placeholder="Room ID" onChange={e=>setR(e.target.value)} /><input className="w-full p-4 bg-rose-50 border-none rounded-2xl outline-none font-bold text-slate-700 placeholder:text-rose-300" type="password" placeholder="Password" onChange={e=>setP(e.target.value)} /></div>
+                        {err && <p className="text-rose-600 text-[10px] font-black mt-4 uppercase animate-pulse">{err}</p>}
+                        <button onClick={handleJoin} className="w-full bg-rose-500 text-white p-5 rounded-2xl mt-8 font-black uppercase tracking-widest shadow-lg shadow-rose-200 active:scale-95 transition-all">{mode === 'create' ? 'LAUNCH NEW ROOM' : 'ENTER ROOM'}</button>
+                    </div>
+                </div>
+            );
+        };
+        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+</body>
+</html>
